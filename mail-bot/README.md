@@ -96,17 +96,37 @@ to all emails.
 
 ## What an email looks like
 
+The "business card" look (chosen 10 Dec 2026):
+
 ```
 🔴 Insurance payment · URGENT
-From: Anna Lee · anna@truckinsure.com
-To: Dan Cargo · info@dancargologisticsinc.com
-Subject: Final notice: policy #A-4411 past due
-Your premium of $1,850 was due Oct 30. Coverage will be cancelled on …
+👤 Anna Lee
+✉️ anna@truckinsure.com
+📥 Dan Cargo · info@dancargologisticsinc.com
+📝 Final notice: policy #A-4411 past due
+
+Your premium of $1,850 was due Oct 30. Coverage will be cancelled on Nov 10.
+
+📇 Contacts                                  (folded, tap to open)
+🕐 3 Nov, 09:12
 [▾ More] [↩ Reply] [⏰] [🗑] [🔕]
 ```
 
-Tap the subject to copy it. The word **Subject:** opens the email in Gmail. The
-inbox name comes from Gmail.
+- Tap the subject to copy it. **📝** opens the email in Gmail (and is how a
+  swiped reply finds the email). The inbox name comes from Gmail.
+- **Only the message itself shows.** Old replies, the signature ("Thanks,",
+  the sender's name, the block of short lines with phones and links) and legal
+  footers ("This email … is confidential …") are cut (`splitSignature` in
+  `mail.ts`). The sender's title and phones fold into **📇 Contacts**; tap a
+  number to call. A long message shows its start, and the rest folds into a
+  tap-to-open box, so the card stays short.
+- **A reply in a conversation** shows the conversation so far in a folded
+  **🗂 Earlier in this conversation** box, oldest first, as a dialogue:
+  "👤 Rebecca · 26 Nov … / 🙋 You · 8 Dec …", then the new message under
+  **🆕**. "You" is any email the inbox sent: from the bot, from Gmail, or by
+  someone on the team. Greetings and signatures are cut from each line; the
+  last 6 emails show, older ones are counted. This costs one more Gmail call
+  per reply card (`dialogueOf` in `index.ts`).
 
 - **▾ More** opens the rest in the same message: the time, the words that
   chose the template, and more of the text. **▴ Less** folds it back.

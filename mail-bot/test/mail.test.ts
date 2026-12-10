@@ -56,6 +56,9 @@ import {
   inboxAlert,
   isGmailHiccup,
   recoveredText,
+  dialogue,
+  foldText,
+  splitSignature,
 } from '../supabase/functions/mail-bot/mail.ts'
 
 const b64 = (s: string, charset = 'utf-8') => {
@@ -186,23 +189,31 @@ Deno.test('mute matches an address or a whole domain, not lookalikes', () => {
   assert.ok(!isMuted(muted, 'team@cloudflare.com'))
 })
 
-Deno.test('the card: template, From and To with names, subject linked to Gmail, the first lines', () => {
+Deno.test('the card, business card look: template, 👤 name, ✉️ address, 📥 inbox, 📝 subject, the message, 🕐 time', () => {
   const e = readEmail(message())
   const link = 'https://mail.google.com/mail/u/info@jolgo.app/#all/' + e.id
   const inbox = { email: 'info@jolgo.app', name: 'Jolgo' }
-  const t = cardText({ label: '🧾 Invoice / payment', email: e, inbox, link, timeZone: 'Asia/Bishkek', body: preview(e, 300) })
+  const { main, contacts } = splitSignature(readableBody(e, true), e.from.name, e.from.email)
+  const t = cardText({ label: '🧾 Invoice / payment', email: e, inbox, link, timeZone: 'Asia/Bishkek', body: main, contacts, fold: true })
   assert.equal(t, [
     '<b>🧾 Invoice / payment</b>',
-    '<b>From:</b> Heather G · heatherg@aladdincap.com',
-    '<b>To:</b> Jolgo · info@jolgo.app',
-    '<a href="' + link + '"><b>Subject:</b></a> <code>FactorGenie System &amp; TMS Integration &lt;MC#1355817&gt;</code>',
-    'Hi Erbol, FTP details attached.',
+    '👤 <b>Heather G</b>',
+    '✉️ <b>heatherg@aladdincap.com</b>',
+    '📥 Jolgo · info@jolgo.app',
+    '<a href="' + link + '">📝</a> <code>FactorGenie System &amp; TMS Integration &lt;MC#1355817&gt;</code>',
+    '',
+    'Hi Erbol,',
+    '',
+    'FTP details attached.',
+    '',
+    '🕐 26 Oct, 14:32',
   ].join('\n'))
+  // The one Gmail link is on 📝, so a swiped reply still finds the email.
   assert.deepEqual(refFromEntities([{ type: 'text_link', url: link }]), { inbox: 'info@jolgo.app', id: e.id })
-  // No template line and no names: just the addresses.
+  // No template line and no name: the address leads.
   e.from = parseAddress('jerry@grtplains.com')
   const bare = cardText({ label: '', email: e, inbox: { email: 'info@jolgo.app', name: '' }, link, timeZone: 'Asia/Bishkek', body: '' })
-  assert.deepEqual(bare.split('\n').slice(0, 2), ['<b>From:</b> jerry@grtplains.com', '<b>To:</b> info@jolgo.app'])
+  assert.deepEqual(bare.split('\n').slice(0, 2), ['✉️ <b>jerry@grtplains.com</b>', '📥 info@jolgo.app'])
 })
 
 Deno.test('the inbox name: the one Gmail has, else the one the email used', () => {
@@ -227,7 +238,7 @@ Deno.test('▾ More adds time, the words that chose the template and the text, a
     label: '🧾 Invoice / payment', inbox: { email: 'info@jolgo.app', name: '' }, email: e, link: 'x',
     timeZone: 'Asia/Bishkek', details: true, tags: ['invoice'], body: readableBody(e, true),
   })
-  assert.ok(t.endsWith('</code>\n🕐 26 Oct, 14:32 · 🏷 invoice\n\nHi Erbol,\n\nFTP details attached.'), t)
+  assert.ok(t.endsWith('</code>\n\nHi Erbol,\n\nFTP details attached.\n\n🕐 26 Oct, 14:32 · 🏷 invoice'), t)
 })
 
 // Templates on a trucking inbox: [subject, body, sender, files, expected top line or '' = daily list].
@@ -771,7 +782,8 @@ Deno.test('deadline line, calendar link and buttons', () => {
   const e = plain('Renewal', 'Hello')
   const t = cardText({ label: '💰 Insurance payment', email: e, inbox: { email: 'a@b.com', name: '' }, link: 'L',
     timeZone: TZ, body: 'Hello', due: '📅 Due Tue 10 Nov (in 7 days)' })
-  assert.deepEqual(t.split('\n').slice(3), ['<a href="L"><b>Subject:</b></a> <code>Renewal</code>', '📅 Due Tue 10 Nov (in 7 days)', 'Hello'])
+  assert.deepEqual(t.split('\n').slice(3),
+    ['<a href="L">📝</a> <code>Renewal</code>', '📅 Due Tue 10 Nov (in 7 days)', '', 'Hello', '', '🕐 26 Oct, 14:32'])
 })
 
 // ------------------------------------------------------- nobody answered --
@@ -856,4 +868,109 @@ Deno.test('inbox alerts: only after 10 minutes of failures, once', () => {
     '⚠️ I can\'t reach Gmail for <b>a&lt;b&gt;@x.com</b> (12 minutes now). I keep trying every minute. ' +
     'No email is lost: they come here as soon as it works again. /status shows it.')
   assert.match(recoveredText('info@samexpress.com'), /^✅ Gmail works again for <b>info@samexpress\.com<\/b>/)
+})
+
+// ------------------------------------------------------- the message itself --
+
+Deno.test('the message itself: signature, phone block and legal footer cut; contacts kept apart', () => {
+  // Rebecca's real reply (3 Nov): her name, title and phones under the text, then eCapital's legal footer.
+  // Outlook puts zero-width marks after the name and non-breaking dashes in the phone numbers.
+  const rebecca = 'I have forwarded this to the Credit/Portfolio team for review.\n\nRebecca Downard​​​​\n' +
+    'Senior Account Manager\nTransportation Division\no  705‑418‑2752  |\nt  800‑705‑1500 ext. 4504  |\n' +
+    'e  Rebecca.Downard@ecapital.com\n\nThis email and any files transmitted with it are confidential, and are ' +
+    'intended solely for the use of the individual or entity to whom this email is addressed. If you are not one of ' +
+    'the named recipient(s) please notify the sender and delete this message immediately. Any other use is strictly prohibited.'
+  assert.deepEqual(splitSignature(rebecca, 'Rebecca Downard', 'rebecca.downard@ecapital.com'), {
+    main: 'I have forwarded this to the Credit/Portfolio team for review.',
+    contacts: ['Senior Account Manager', 'Transportation Division', 'o 705‑418‑2752', 't 800‑705‑1500 ext. 4504'],
+  })
+  // A sign-off.
+  assert.deepEqual(splitSignature('Can you send the POD for load 4411 today?\n\nThanks,\nJohn Smith\n' +
+    'Dispatch | Swift Freight\n(555) 123-4567', 'John Smith', 'john@swift.com'), {
+    main: 'Can you send the POD for load 4411 today?',
+    contacts: ['Dispatch | Swift Freight', '(555) 123-4567'],
+  })
+  // No sign-off and another name: the short lines at the end with an address or a phone.
+  assert.deepEqual(splitSignature('Please send the BOL today, the receiver is waiting.\n\nMike T\nSafety Dept\n' +
+    'mike@acme.com | 555-123-4567'), {
+    main: 'Please send the BOL today, the receiver is waiting.',
+    contacts: ['Mike T', 'Safety Dept', 'mike@acme.com | 555-123-4567'],
+  })
+  // Nothing to cut; a "Thanks!" that opens the email is the message; a legal footer alone still goes.
+  assert.deepEqual(splitSignature('Load picked up, driver on the way.'), { main: 'Load picked up, driver on the way.', contacts: [] })
+  assert.equal(splitSignature('Thanks!\n\nGot the check today, all good.').main, 'Thanks!\n\nGot the check today, all good.')
+  assert.deepEqual(splitSignature('Please call me.\n\nCONFIDENTIALITY NOTICE: This message is confidential and ' +
+    'intended solely for the addressee. If you received it in error, please delete it.'), { main: 'Please call me.', contacts: [] })
+  // A phone number in the message itself stays; so does a message made of short lines.
+  assert.equal(splitSignature('Call me at 555-123-4567\nThanks').main, 'Call me at 555-123-4567')
+  assert.equal(splitSignature('Driver: Ahmed\nTruck 104\nPhone 555-123-4567', 'Dispatch').main,
+    'Driver: Ahmed\nTruck 104\nPhone 555-123-4567')
+})
+
+const R = 'Rebecca Downard <rebecca.downard@ecapital.com>'
+const US = 'RAH TRANS INC <info@rahtrans.com>'
+const T0 = Date.UTC(2026, 10, 25, 21, 58) // 26 Nov, 03:58 in Bishkek
+const DAY = 86_400_000
+const inThread = (id: string, from: string, labels: string[], at: number, text: string) =>
+  readEmail(message({
+    id,
+    threadId: 'thread-1',
+    labelIds: labels,
+    internalDate: String(at),
+    payload: {
+      mimeType: 'text/plain',
+      headers: [{ name: 'From', value: from }, { name: 'Subject', value: 'Re: Documents needed for Credit facility increase' }],
+      body: { data: b64(text) },
+    },
+  }))
+
+Deno.test('a reply shows the conversation so far: who said what, oldest first, without greetings and signatures', () => {
+  const thread = [
+    inThread('m1', R, ['INBOX'], T0, 'Good afternoon,\n\nJust following up on the bank statements.\n\nRebecca Downard\nSenior Account Manager'),
+    inThread('m2', US, ['SENT'], T0 + DAY, 'Good afternoon Rebecca,\n\nPlease find attached all bank statements.\n\nBest Regards,\nRAH TRANS INC'),
+    inThread('m3', R, ['DRAFT'], T0 + 2 * DAY, 'not sent yet'),
+    inThread('m4', R, ['INBOX'], T0 + 3 * DAY, 'I have forwarded this to the Credit/Portfolio team for review.\n\nRebecca Downard'),
+    inThread('m5', R, ['INBOX'], T0 + 4 * DAY, 'A later email'),
+  ]
+  const d = dialogue(thread, thread[3], 'info@rahtrans.com')
+  assert.deepEqual(d.turns.map((t) => [t.who, t.you, t.text]), [
+    ['Rebecca', false, 'Just following up on the bank statements.'],
+    ['You', true, 'Please find attached all bank statements.'],
+  ])
+  assert.equal(d.older, 0)
+  // Only the last 6 are shown; the rest are counted.
+  const long = Array.from({ length: 9 }, (_, i) => inThread('x' + i, R, ['INBOX'], T0 + i * DAY, 'Message number ' + i))
+  const cut = dialogue(long, long[8], 'info@rahtrans.com')
+  assert.deepEqual([cut.turns.length, cut.older, cut.turns[0].text], [6, 2, 'Message number 2'])
+
+  const t = cardText({
+    label: '', email: thread[3], inbox: { email: 'info@rahtrans.com', name: 'RAH TRANS INC' }, link: 'L', timeZone: TZ,
+    body: 'I have forwarded this to the Credit/Portfolio team for review.', history: d, fold: true,
+  })
+  assert.ok(t.includes('<blockquote expandable>🗂 <b>Earlier in this conversation</b> (2)\n\n' +
+    '👤 <b>Rebecca</b> · 26 Nov, 03:58\nJust following up on the bank statements.\n\n' +
+    '🙋 <b>You</b> · 27 Nov, 03:58\nPlease find attached all bank statements.</blockquote>\n' +
+    '🆕 <b>Rebecca</b> · 29 Nov, 03:58\nI have forwarded this to the Credit/Portfolio team for review.'), t)
+  assert.ok(!t.includes('🕐'), 'the 🆕 line already has the time')
+})
+
+Deno.test('long messages fold, and a card never passes Telegram\'s 4096 characters', () => {
+  assert.equal(foldText('Short & sweet'), 'Short &amp; sweet')
+  const long = 'Word '.repeat(1200)
+  const folded = foldText(long)
+  assert.ok(folded.includes('\n<blockquote expandable>') && folded.endsWith('(the rest is in Gmail)</blockquote>'), folded.slice(-80))
+  // The worst case: a long subject, 6 long turns, a huge message, 6 contact lines, a 📅 line.
+  const visible = (html: string) => html.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"').replace(/&amp;/g, '&')
+  const e = inThread('big', R, ['INBOX'], T0, 'x')
+  e.subject = 'S'.repeat(400)
+  const turns = Array.from({ length: 6 }, (_, i) => ({ who: 'Rebecca', you: false, when: new Date(T0 + i), text: '&'.repeat(200) }))
+  for (const history of [{ turns, older: 3 }, null]) {
+    const t = cardText({
+      label: '🔴 Insurance · URGENT · 🆕 new sender', email: e, inbox: { email: 'info@rahtrans.com', name: 'RAH TRANS INC' },
+      link: 'L', timeZone: TZ, body: '<b>'.repeat(3000), contacts: Array(6).fill('9'.repeat(90)), history, fold: true,
+      due: '📅 Due Tue 10 Nov (in 7 days)',
+    })
+    assert.ok(visible(t).length <= 4096, String(visible(t).length))
+  }
 })

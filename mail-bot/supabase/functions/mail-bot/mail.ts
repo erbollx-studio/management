@@ -404,8 +404,12 @@ function findRuleWord(text: string, word: string): string {
 const SIGNATURE =
   /^[ \t]*(--[ \t]*$|(thanks|thank you|thx|regards|best|best regards|kind regards|warm regards|sincerely|cheers|respectfully|спасибо|с уважением)[ \t]*(,[^\n]{0,30}|[.!]*)[ \t]*$|sent from my )/im
 
-/** An address, a link or a phone number: on a short line, that line is a signature or footer line. */
-const CONTACT = /\S@\S+\.\w|https?:\/\/|www\.|\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}/i
+/**
+ * An address, a link or a phone number: on a short line, that line is a
+ * signature or footer line. Phones may use any dash, like 705‑418‑2752 with
+ * the non-breaking ones Outlook writes.
+ */
+const CONTACT = /\S@\S+\.\w|https?:\/\/|www\.|\(?\d{3}\)?[\s.‐-―−-]\d{3}[\s.‐-―−-]\d{4}/i
 
 /**
  * The first lines of the newest message: old replies, the signature and
@@ -995,11 +999,144 @@ function who(name: string, email: string): string {
   return name && name.toLowerCase() !== email ? esc(clip(name, 60)) + ' · ' + esc(email) : esc(email)
 }
 
+// ------------------------------------------------------- the message itself --
+
+/** Zero-width marks some mail programs put in signatures, invisible but in the way of matching names. */
+const INVISIBLE = /[\u200B-\u200D\u2060\uFEFF]/g
+
+/** A legal footer paragraph: "This email and any files transmitted with it are confidential…". */
+function isDisclaimer(paragraph: string): boolean {
+  return /confidential|privileged/i.test(paragraph) &&
+    /intended (solely|only|exclusively)|named recipient|not the intended|received (this|it) in error|in error,? please|strictly prohibited|delete (this|the|it)/i
+      .test(paragraph)
+}
+
+/** A line that can belong to a signature block: empty, or short and not the end of a sentence (or a contact line). */
+function sigLike(line: string): boolean {
+  const t = line.trim()
+  return !t || (t.length <= 70 && (!/[.?!:;]$/.test(t) || CONTACT.test(t)))
+}
+
 /**
- * An email card: the template line, From and To with names, the subject, then
- * `body`. With `details` (▾ More) the time and the words that chose the
- * template come before the text. The subject links to the email in Gmail,
- * and the reply flow reads that link back.
+ * The message itself, and the sender's contact lines, from a plain-text body
+ * whose old replies are already cut. The signature starts at a sign-off
+ * ("Thanks,", "Best regards"), at a line with just the sender's name ("Rebecca
+ * Downard"), or at the block of short lines at the end that holds a phone, an
+ * address or a link. Legal footers ("This email … is confidential …") go
+ * entirely. Contacts: the signature's useful lines (title, phones, links), at
+ * most 6, without the name and the sender's own address, which the card shows
+ * on top. When nothing is left of the message, the whole text stays.
+ */
+export function splitSignature(text: string, senderName = '', senderEmail = ''): { main: string; contacts: string[] } {
+  const clean = text.replace(INVISIBLE, '').replace(/\r\n?/g, '\n').trim()
+  const kept = clean.split(/\n[ \t]*\n/).filter((p) => !isDisclaimer(p)).join('\n\n')
+  const lines = kept.split('\n')
+  const name = senderName.replace(INVISIBLE, '').trim().toLowerCase()
+  const first = name.split(/\s+/)[0] ?? ''
+  const isName = (line: string) => {
+    const t = line.trim().replace(/^[-–—~]+\s*/, '').replace(/[,.]$/, '').toLowerCase()
+    return t.length > 1 && (t === name || (first.length > 2 && t === first))
+  }
+  const charsBefore = (i: number) => lines.slice(0, i).join('').trim().length
+  let start = lines.length
+  // A sign-off or the name on its own line. A "Thanks!" that opens the email is the message, not the signature.
+  for (let i = 1; i < lines.length; i++) {
+    if ((SIGNATURE.test(lines[i]) || isName(lines[i])) && charsBefore(i) >= 20) {
+      start = i
+      break
+    }
+  }
+  // The short lines at the end with a phone, an address or a link: after a blank line, or right after the text.
+  const contactBlock = (from: number) => {
+    const rest = lines.slice(from)
+    return rest.some((l) => l.trim()) && rest.every(sigLike) && rest.some((l) => CONTACT.test(l)) &&
+      charsBefore(from) >= 20
+  }
+  for (let i = 1; i < start; i++) {
+    if (!lines[i].trim() && contactBlock(i + 1)) {
+      start = i + 1
+      break
+    }
+  }
+  let j = lines.length
+  while (j > 0 && sigLike(lines[j - 1])) j--
+  while (j < lines.length && !lines[j].trim()) j++
+  if (j < start && contactBlock(j)) start = j
+  const main = lines.slice(0, start).join('\n').replace(/\n{3,}/g, '\n\n').trim()
+  if (!main) return { main: kept.trim(), contacts: [] }
+  const own = senderEmail.toLowerCase()
+  const contacts = lines.slice(start)
+    .map((l) => l.trim().replace(/^[|•·\s]+|[|•·\s]+$/g, '').replace(/\s{2,}/g, ' '))
+    .filter((l) => l && l.length <= 90 && !SIGNATURE.test(l) && !isName(l) && !(own && l.toLowerCase().includes(own)))
+    .slice(0, 6)
+  return { main, contacts }
+}
+
+/** "Good morning," / "Hi Rebecca," on the first line: in a dialogue only what was said matters. */
+const GREETING = /^(hi|hello|hey|dear|good (morning|afternoon|evening|day)|greetings|здравствуйте|добрый (день|вечер)|доброе утро|привет)\b[^\n]{0,40}\n+/i
+
+/** One email of a conversation as a line of dialogue: the message only, without greeting and signature. */
+export function turnText(text: string, senderName = '', senderEmail = '', n = 200): string {
+  const { main } = splitSignature(text, senderName, senderEmail)
+  return clip(main.replace(GREETING, '').replace(/\s+/g, ' ').trim(), n)
+}
+
+/** What a dialogue calls someone: the first name, else the start of the address. */
+export function firstName(a: Address): string {
+  return (a.name.replace(INVISIBLE, '').trim().split(/\s+/)[0] || a.email.split('@')[0]).replace(/[",]/g, '')
+}
+
+/** One earlier email of a conversation: who wrote it (you = this inbox), when, and what it said. */
+export interface Turn {
+  who: string
+  you: boolean
+  when: Date
+  text: string
+}
+
+/** The earlier emails of a conversation, oldest first: the last `max` of them, and how many older ones were left out. */
+export interface Dialogue {
+  turns: Turn[]
+  older: number
+}
+
+/**
+ * The conversation before `current`, as a dialogue: who said what, oldest
+ * first. "You" is any email this inbox sent (from the bot, from Gmail, or by
+ * someone on the team). Drafts are left out, and so are emails after
+ * `current`.
+ */
+export function dialogue(thread: Email[], current: Email, inbox: string, max = 6): Dialogue {
+  const turns = thread
+    .filter((m) => m.id !== current.id && !m.labelIds.includes('DRAFT') && m.date.getTime() <= current.date.getTime())
+    .sort((a, b) => a.date.getTime() - b.date.getTime())
+    .map((m) => {
+      const you = m.labelIds.includes('SENT') || m.from.email === inbox
+      const text = turnText(readableBody(m, true) || m.snippet, m.from.name, m.from.email)
+      return { who: you ? 'You' : firstName(m.from), you, when: m.date, text }
+    })
+    .filter((t) => t.text)
+  return { turns: turns.slice(-max), older: Math.max(0, turns.length - max) }
+}
+
+/** A long text: the start shown, the rest folded into a tap-to-open box, all of it at most about `max` characters. */
+export function foldText(text: string, open = 500, max = 1700): string {
+  if (text.length <= open + 200) return esc(text)
+  const cut = Math.max(text.lastIndexOf('\n', open), text.lastIndexOf(' ', open), Math.floor(open / 2))
+  let rest = text.slice(cut).trim()
+  if (cut + rest.length > max) rest = clip(rest, Math.max(100, max - cut)) + '\n(the rest is in Gmail)'
+  return esc(text.slice(0, cut).trim()) + '\n<blockquote expandable>' + esc(rest) + '</blockquote>'
+}
+
+/**
+ * An email card, the "business card" look: the template line, then who wrote
+ * (👤 name, ✉️ address), which inbox it came to (📥), the subject (📝, a tap
+ * on the text copies it), then the message itself. A reply in a conversation
+ * shows the conversation so far in a folded 🗂 box, then the new message
+ * under 🆕. The sender's phones and title fold into 📇 Contacts. With
+ * `details` (▾ More) the words that chose the template follow the time.
+ * 📝 carries the Gmail link: it opens the email, and the reply flow reads it
+ * back to know which email a swiped reply answers.
  */
 export function cardText(o: {
   label: string
@@ -1008,28 +1145,51 @@ export function cardText(o: {
   link: string
   timeZone: string
   body: string
+  /** The sender's contact lines, folded into 📇 Contacts. */
+  contacts?: string[]
+  /** The conversation before this email, for a reply. */
+  history?: Dialogue | null
+  /** Fold a long body into a tap-to-open box (the card that arrives), or show it as it is (📄 Full text). */
+  fold?: boolean
   details?: boolean
   tags?: string[]
   /** The 📅 line ("📅 Due Tue 10 Nov (in 7 days)"), right under the subject. */
   due?: string
 }): string {
   const { email } = o
+  const from = email.from
+  const named = from.name && from.name.toLowerCase() !== from.email
   const lines = [
     ...(o.label ? ['<b>' + esc(o.label) + '</b>'] : []),
-    '<b>From:</b> ' + who(email.from.name, email.from.email),
-    '<b>To:</b> ' + who(o.inbox.name, o.inbox.email),
-    // The subject is <code>, so a tap copies it. The word "Subject" carries the Gmail link: it opens the
-    // email, and the reply flow reads it back to know which email a swiped reply answers.
-    '<a href="' + esc(o.link) + '"><b>Subject:</b></a> <code>' + esc(clip(email.subject || '(no subject)', 300)) +
-      '</code>',
+    ...(named ? ['👤 <b>' + esc(clip(from.name.replace(INVISIBLE, '').trim(), 60)) + '</b>'] : []),
+    '✉️ <b>' + esc(from.email) + '</b>',
+    '📥 ' + who(o.inbox.name, o.inbox.email),
+    '<a href="' + esc(o.link) + '">📝</a> <code>' + esc(clip(email.subject || '(no subject)', 300)) + '</code>',
     ...(o.due ? [esc(o.due)] : []),
   ]
-  if (o.details) {
-    lines.push('🕐 ' + fmtDate(email.date, o.timeZone) + (o.tags?.length ? ' · 🏷 ' + esc(clip(o.tags.join(', '), 200)) : ''))
-    if (o.body) lines.push('')
-  }
-  if (o.body) lines.push(esc(o.body))
-  return lines.join('\n')
+  const turns = o.history?.turns ?? []
+  if (turns.length) {
+    const older = o.history?.older ?? 0
+    const said = turns.flatMap((t) => [
+      '',
+      (t.you ? '🙋 ' : '👤 ') + '<b>' + esc(t.who) + '</b> · ' + fmtDate(t.when, o.timeZone),
+      esc(t.text),
+    ])
+    lines.push(
+      '',
+      '<blockquote expandable>🗂 <b>Earlier in this conversation</b> (' + (turns.length + older) + ')' +
+        (older ? ', the first ' + older + ' in Gmail' : '') + '\n' + said.join('\n') + '</blockquote>',
+      '🆕 <b>' + esc(firstName(from)) + '</b> · ' + fmtDate(email.date, o.timeZone),
+    )
+  } else if (o.body) lines.push('')
+  // With a conversation above it, the new message gets less room, so the card stays under Telegram's 4096.
+  if (o.body) lines.push(o.fold ? foldText(o.body, 500, turns.length ? 1000 : 1700) : esc(o.body))
+  const contacts = o.contacts ?? []
+  const when = '🕐 ' + fmtDate(email.date, o.timeZone) + (o.details && o.tags?.length ? ' · 🏷 ' + esc(clip(o.tags.join(', '), 200)) : '')
+  lines.push('')
+  if (contacts.length) lines.push('<blockquote expandable>📇 <b>Contacts</b>\n' + contacts.map(esc).join('\n') + '</blockquote>')
+  if (!turns.length || o.details) lines.push(when)
+  return lines.join('\n').replace(/\n+$/, '')
 }
 
 export interface Button {

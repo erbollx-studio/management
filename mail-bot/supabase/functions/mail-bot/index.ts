@@ -36,7 +36,6 @@ import {
   parseRules,
   type Person,
   personFor,
-  preview,
   readableBody,
   readEmail,
   refFromEntities,
@@ -55,6 +54,9 @@ import {
   type Attachment,
   type Button,
   type Day,
+  type Dialogue,
+  dialogue,
+  splitSignature,
   type HistoryRecord,
 } from './mail.ts'
 // ✍️ New email and ✨ Polish.
@@ -111,8 +113,6 @@ const REPLY_HEADERS = ['From', 'Reply-To', 'To', 'Cc', 'Subject', 'Message-ID', 
 
 const SKIP_CATEGORIES = ['CATEGORY_PROMOTIONS', 'CATEGORY_SOCIAL']
 const SKIP_QUERY = '-category:promotions -category:social'
-const CARD_CHARS = 200
-const PREVIEW_CHARS = 1200
 const FULL_CHARS = 3300
 const MAX_EMAILS_PER_RUN = 15
 /** A check stops taking new emails after this; the rest comes next minute. */
@@ -807,6 +807,7 @@ function renderCard(
   prefix = '',
   due: Day | null = null,
   done = false,
+  history: Dialogue | null = null,
 ): Card {
   const d = decide(email, ctx.people, ib.keywords, ctx.senders)
   const isTagged = Boolean(ib.tag_label_id) && email.labelIds.includes(ib.tag_label_id!)
@@ -821,15 +822,18 @@ function renderCard(
     link,
     timeZone: ctx.tz,
     due: due ? dueLine(due, new Date(), ctx.tz) : undefined,
+    history,
   }
   let text
-  if (view === 'min') text = cardText({ ...base, body: preview(email, CARD_CHARS) })
-  else if (view === 'more') {
-    text = cardText({ ...base, details: true, tags: d.tags, body: clip(readableBody(email, true), PREVIEW_CHARS) })
-  } else {
+  if (view === 'full') {
+    // 📄 Full text: everything, the signature and the old replies too.
     const full = readableBody(email, false)
     const body = full.length > FULL_CHARS ? clip(full, FULL_CHARS) + '\n\n(the rest is in Gmail: ↗ Gmail)' : full
-    text = cardText({ ...base, details: true, tags: d.tags, body })
+    text = cardText({ ...base, details: true, tags: d.tags, body, history: null })
+  } else {
+    // The message itself: no old replies, no signature, no legal footer; the phones fold into 📇 Contacts.
+    const { main, contacts } = splitSignature(readableBody(email, true) || email.snippet, email.from.name, email.from.email)
+    text = cardText({ ...base, body: main, contacts, fold: true, details: view === 'more', tags: d.tags })
   }
   const files = Math.min(email.attachments.length, MAX_ATTACHMENTS)
   const deadline = due ? { url: calendarLink(due, clip(email.subject || '(no subject)', 100), link), done } : undefined
@@ -854,24 +858,48 @@ async function postCard(
   prefix = '',
   opts: { quiet?: boolean; done?: boolean } = {},
 ): Promise<Day | null> {
-  // A deadline problem never stops the card: it just comes without the 📅 line.
-  let due: Day | null = null
-  try {
-    due = await deadlineOf(ib, email, ctx)
-  } catch (e) {
-    console.error('deadline', ib.email, email.id, e)
-  }
-  const card = renderCard(ib, email, ctx, view, prefix, due, opts.done ?? false)
+  const { due, history } = await cardExtras(ib, email, ctx)
+  const card = renderCard(ib, email, ctx, view, prefix, due, opts.done ?? false, history)
   const silent = opts.quiet || (!card.urgent && isQuiet(new Date(), ctx.tz, ctx.quiet))
   const res = await send(chat, card.text, card.markup, undefined, silent)
   if (!res.ok) throw new TelegramError(res)
   return due
 }
 
+/**
+ * What a card adds to the email: its 📅 due date, and for a reply the
+ * conversation so far. A problem with either never stops the card: it just
+ * comes without that part.
+ */
+async function cardExtras(ib: Inbox, email: Email, ctx: Ctx): Promise<{ due: Day | null; history: Dialogue | null }> {
+  const [due, history] = await Promise.all([
+    deadlineOf(ib, email, ctx).catch((e) => {
+      console.error('deadline', ib.email, email.id, e)
+      return null
+    }),
+    dialogueOf(ib, email).catch((e) => {
+      console.error('dialogue', ib.email, email.id, e)
+      return null
+    }),
+  ])
+  return { due, history }
+}
+
+/** For a reply: the conversation before it, who said what (one more Gmail call); null for a first email. */
+async function dialogueOf(ib: Inbox, email: Email): Promise<Dialogue | null> {
+  // A conversation's id is its first email's id: a first email has nothing before it.
+  if (email.threadId === email.id) return null
+  const thread = await gmail(ib, `threads/${email.threadId}?format=full`)
+  // deno-lint-ignore no-explicit-any
+  const said = dialogue((thread.messages ?? []).map((m: any) => readEmail(m)), email, ib.email)
+  return said.turns.length ? said : null
+}
+
 // deno-lint-ignore no-explicit-any
 async function showCard(q: any, ib: Inbox, id: string, view: View, cfg: Config): Promise<void> {
   const [email, ctx] = await Promise.all([fetchEmail(ib, id), loadCtx(cfg)])
-  const card = renderCard(ib, email, ctx, view, '', await deadlineOf(ib, email, ctx))
+  const { due, history } = await cardExtras(ib, email, ctx)
+  const card = renderCard(ib, email, ctx, view, '', due, false, history)
   await edit(q.message.chat.id, q.message.message_id, card.text, card.markup)
 }
 
@@ -1413,7 +1441,8 @@ async function onEmailButton(cfg: Config, q: any, act: string, ib: Inbox, id: st
       const entry = muteEntry(email, kind ?? 's')
       if (entry) await db.from('mailbot_muted').delete().eq('entry', entry)
       const ctx = await loadCtx(cfg)
-      const card = renderCard(ib, email, ctx, 'min', '', await deadlineOf(ib, email, ctx))
+      const extra = await cardExtras(ib, email, ctx)
+      const card = renderCard(ib, email, ctx, 'min', '', extra.due, false, extra.history)
       await edit(chat, messageId, card.text, card.markup)
       return 'Back on'
     }
@@ -1438,7 +1467,8 @@ async function onEmailButton(cfg: Config, q: any, act: string, ib: Inbox, id: st
           : '. The subject is too common to learn from. /senders to undo.')
       }
       const ctx = await loadCtx(cfg)
-      const card = renderCard(ib, email, ctx, 'min', '', await deadlineOf(ib, email, ctx))
+      const extra = await cardExtras(ib, email, ctx)
+      const card = renderCard(ib, email, ctx, 'min', '', extra.due, false, extra.history)
       await edit(chat, messageId, card.text, card.markup)
       return '✓ ' + entry + ' allowed: their money emails come here now.'
     }
