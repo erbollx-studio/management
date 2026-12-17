@@ -73,7 +73,7 @@ import {
 /**
  * Mail bot: posts new mail from every connected inbox to one Telegram chat and
  * acts on it from there. Each email is sorted into a template (🔴 urgent
- * insurance, 💰 insurance payment, 🧾 invoice / payment, ⭐ your people) and
+ * insurance, 💰 insurance payment, 🧾 invoice / payment, 🛡 insurance, 👑 your VIPs) and
  * arrives as a short card: the template, From and To, the subject, the first
  * lines. Load emails never come, and money emails only from senders on the
  * money list (/senders; a new sender is asked about once). Emails that fit no
@@ -142,8 +142,8 @@ const HELP = [
   '/inboxes: connected inboxes',
   '/disconnect name@company.com: remove an inbox',
   '/unread: latest unread emails',
-  '/templates: what 🔴 💰 🧾 ⭐ look for',
-  '/people: your ⭐ people, their emails always come through',
+  '/templates: what 🔴 💰 🧾 🛡 👑 look for',
+  '/people: your 👑 VIPs, their emails always come through',
   '/senders: who may send you money emails (✓ Allow on a new sender adds them)',
   '📌 Put the Gmail label "erbol" on any email and it comes here, whatever the filters. New replies in that ' +
   'conversation come too.',
@@ -156,7 +156,7 @@ const HELP = [
   '/pause, /resume: stop or restart notifications',
   '/status: is everything working',
   '📅 An email with a due date comes back 3 days before and on the day, at 9:00.',
-  '⏳ A ⭐ or 📌 email nobody answered in 4 working hours comes back once.',
+  '⏳ A 👑 or 📌 email nobody answered in 4 working hours comes back once.',
   '',
   'On an email: ▾ More shows the rest, ↩ Reply answers it, ⏰ brings it back later, 🗑 removes it from this chat ' +
   '(it stays in Gmail), 🔕 stops emails like it.',
@@ -1212,11 +1212,11 @@ async function peopleList(): Promise<{ text: string; markup: { inline_keyboard: 
   const all = data ?? []
   const add = 'Add someone: <code>/people name@company.com Anna Lee, insurance agent</code>\n' +
     'Everyone at a company: <code>/people company.com Truck Insure</code>'
-  if (!all.length) return { text: '⭐ <b>Your people</b>: nobody yet.\n\n' + add, markup: TRASH }
+  if (!all.length) return { text: '👑 <b>VIP</b>: nobody yet.\n\n' + add, markup: TRASH }
   const rows = all.slice(0, 50)
   return {
     text: [
-      '⭐ <b>Your people</b>. Their emails always come through.',
+      '👑 <b>VIP</b>. Their emails always come through, whatever they are about.',
       '',
       ...rows.map((p) => '• ' + esc([p.name, p.note].filter(Boolean).join(' · ') || p.entry) + (p.name ? ': ' + esc(p.entry) : '')),
       '',
@@ -1255,7 +1255,7 @@ async function sendersList(): Promise<{ text: string; markup: { inline_keyboard:
     ...(all.length ? [] : ['Nobody yet.']),
     ...(types.length
       ? ['', '✕ <b>Not money, from anyone</b> (# is any number). These go to the daily list. ' +
-        '🔴, ⭐, 📌 and allowed senders still come.', ...types.map((s) => '• ' + esc(describeSender(s.entry)))]
+        '🔴, 👑, 📌 and allowed senders still come.', ...types.map((s) => '• ' + esc(describeSender(s.entry)))]
       : []),
     '',
     'A new sender comes once, with ✓ Allow. Tap one below to forget it.',
@@ -1274,7 +1274,8 @@ async function cmdTemplates(chat: string): Promise<void> {
     '🔴 <b>Insurance · URGENT</b>: an insurance word and an urgent word',
     '💰 <b>Insurance payment</b>: a money word and an insurance word',
     '🧾 <b>Invoice / payment</b>: a money word',
-    '⭐ <b>Your people</b>: anyone on /people, whatever the words',
+    '🛡 <b>Insurance</b>: an insurance word without money words, from a company you allowed (/senders)',
+    '👑 <b>VIP</b>: anyone on /people, whatever the words',
     '',
     '<b>Money words:</b> ' + words(MONEY_WORDS),
     '<b>Insurance words:</b> ' + words(INSURANCE_WORDS),
@@ -1285,7 +1286,7 @@ async function cmdTemplates(chat: string): Promise<void> {
     '',
     '🚚 Load emails never come, even with money words: load #, PO, rate confirmation, delivery receipt, BOL, POD, ' +
     'tender, pickup, lanes like "NV to Rocklin, CA".',
-    '💵 🧾 and 💰 come only from senders you allowed (/senders). 🔴, ⭐ and 📌 always come.',
+    '💵 🧾, 💰 and 🛡 come only from senders you allowed (/senders). 🔴, 👑 and 📌 always come.',
   ].join('\n'), TRASH)
 }
 
@@ -1624,7 +1625,7 @@ async function runReminders(cfg: Config): Promise<void> {
 // -------------------------------------------------------- nobody answered --
 
 /**
- * For a ⭐ or 📌 email from a real person: check in 4 working hours whether anyone answered.
+ * For a 👑 VIP or 📌 email from a real person: check in 4 working hours whether anyone answered.
  * One check per conversation, so a newer email in it replaces the old check. The clock starts
  * now (a 📌 email may be old), but a reply counts from the email's own time, kept in `note`.
  */
@@ -1711,7 +1712,7 @@ async function applyFilter(chat: string, target: string, input: string): Promise
     return
   }
   await send(chat, [
-    '✅ ' + who + ': you get the template emails (🔴 💰 🧾 ⭐)' + (rules.length ? ', and emails that have' : ' only.'),
+    '✅ ' + who + ': you get the template emails (🔴 💰 🧾 🛡 👑)' + (rules.length ? ', and emails that have' : ' only.'),
     ...rules.map((r) => '• ' + esc(describeRule(r))),
     '',
     'The rest isn\'t lost: you get a list of them every day. To see it now: /skipped',
@@ -1740,7 +1741,7 @@ async function askFilterWords(chat: string, target: string): Promise<void> {
     '✏️ <b>' + esc(who) + '</b>',
     ...(target === 'all' ? [] : ['Now: ' + esc(describeFilter(inboxes[0]))]),
     '',
-    'Template emails always come through (🔴 💰 🧾 ⭐, see /templates).',
+    'Template emails always come through (🔴 💰 🧾 🛡 👑, see /templates).',
     'To also get other emails with certain words, type them in one message:',
     'Commas, if any word is enough: <code>erbol, load 4411</code>',
     'Plus, if both words must be there: <code>broker + rate</code>',

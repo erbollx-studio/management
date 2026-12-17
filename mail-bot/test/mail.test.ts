@@ -258,10 +258,10 @@ const templateCases: [string, string, string, string[], string][] = [
     '🧾 Invoice / payment'],
   ['Your Premium plan invoice', 'Thanks for upgrading. See our refund policy.', 'billing@saas.io', [], '🧾 Invoice / payment'],
   ['Quick question about the new truck', 'Can you send me the VIN?', 'anna@truckinsure.com', [],
-    '⭐ Anna Lee · insurance agent'],
-  ['Policy renewal quote', 'Attached is your quote.', 'anna@truckinsure.com', [], '⭐ Anna Lee · insurance agent'],
-  ['Invoice 991', 'Due Friday.', 'anna@truckinsure.com', [], '🧾 Invoice / payment · ⭐ Anna Lee'],
-  ['Can you call me?', 'About the load.', 'Heather G <heatherg@aladdincap.com>', [], '⭐ Heather G'],
+    '👑 Anna Lee · insurance agent'],
+  ['Policy renewal quote', 'Attached is your quote.', 'anna@truckinsure.com', [], '🛡 Insurance · 👑 Anna Lee'],
+  ['Invoice 991', 'Due Friday.', 'anna@truckinsure.com', [], '🧾 Invoice / payment · 👑 Anna Lee'],
+  ['Can you call me?', 'About the load.', 'Heather G <heatherg@aladdincap.com>', [], '👑 Heather G'],
   ['Booking confirmed', 'Free cancellation. See our cancellation policy and privacy policy.', 'hotel@booking.com', [], ''],
   ['Lunch tomorrow?', 'Are you free at 1?', 'friend@gmail.com', [], ''],
   // Broker mail: the money and insurance words sit in signatures, footers, load terms and old replies.
@@ -354,7 +354,7 @@ Deno.test('the money list: by company domain, parent domains count, free mail by
   assert.equal(senderStatus(senders, 'x@notecapital.com'), undefined)
 })
 
-Deno.test('decide: 🔴 and ⭐ always, loads never, money only from allowed senders, a new one asked once', () => {
+Deno.test('decide: 🔴 and 👑 always, loads never, money only from allowed senders, a new one asked once', () => {
   const email = (subject: string, body: string, sender: string) => {
     const e = readEmail(message())
     e.subject = subject
@@ -417,7 +417,7 @@ Deno.test('✕ Not money learns a subject only when it has two words of its own 
   assert.equal(senderStatus({ [TYPE_PREFIX + 'x y']: 'denied' }, 'ap@xy.com'), undefined)
 })
 
-Deno.test('decide: a learned type sends money like it to the daily list, from anyone; never 🔴, ⭐ or allowed', () => {
+Deno.test('decide: a learned type sends money like it to the daily list, from anyone; never 🔴, 👑 or allowed', () => {
   const email = (subject: string, body: string, sender: string) => {
     const e = readEmail(message())
     e.subject = subject
@@ -846,7 +846,7 @@ Deno.test('replies to follow: the conversation is tagged or starred, though the 
 
 Deno.test('Gmail hiccups are tried again; real refusals are not', () => {
   const precondition = '{"error":{"code":400,"message":"Precondition check failed.","errors":[{"reason":"failedPrecondition"}]}}'
-  assert.ok(isGmailHiccup(400, precondition)) // the 5 Nov one-minute blip on erbolllx@gmail.com
+  assert.ok(isGmailHiccup(400, precondition)) // the 5 Nov one-minute blip on the personal Gmail inbox
   assert.ok(isGmailHiccup(500, 'backend error'))
   assert.ok(isGmailHiccup(503, ''))
   assert.ok(isGmailHiccup(429, 'rate limit'))
@@ -973,4 +973,33 @@ Deno.test('long messages fold, and a card never passes Telegram\'s 4096 characte
     })
     assert.ok(visible(t).length <= 4096, String(visible(t).length))
   }
+})
+
+Deno.test('🛡 insurance without money words: from a company you allowed it comes; from anyone else, the daily list', () => {
+  // Like the 17 Dec email from the insurance agent: an underwriting question, no money or urgent words.
+  // It went to the daily list, though the agency was on the money list.
+  const mail = (from: string, subject: string, text: string) =>
+    readEmail(message({
+      payload: { mimeType: 'text/plain', headers: [{ name: 'From', value: from }, { name: 'Subject', value: subject }], body: { data: b64(text) } },
+    }))
+  const agent = mail('Sam Agent <sam@agencyexample.com>', 'Info need ',
+    'Need some info here:\n\nWe have received the inspection report. It indicates that the insured operates a ' +
+      "fleet of 80 units, CAB is currently showing 98. Could you please confirm the insured's current fleet size?")
+  const allowed = { 'agencyexample.com': 'allowed' }
+  const d = decide(agent, [], [], allowed)
+  assert.deepEqual([d.kind, d.label, d.send], ['coverage', '🛡 Insurance', 'chat'])
+  // Nobody allowed: the daily list, and no ✓ Allow question either.
+  assert.deepEqual([decide(agent, [], [], {}).send, decide(agent, [], [], {}).asking], ['list', false])
+  // A quote offer from a stranger: "insurance" alone is in every one of them.
+  const offer = mail('quotes@coverexample.com', 'Save on commercial truck insurance', 'Get 3 quotes in 5 minutes.')
+  assert.equal(decide(offer, [], [], allowed).send, 'list')
+  // The inbox's own words still win.
+  const own = decide(offer, [], ['quotes'], allowed)
+  assert.deepEqual([own.send, own.label], ['chat', '🏷 quotes'])
+  // Loads stay out even from an allowed company.
+  assert.equal(decide(mail('ops@agencyexample.com', 'Load 4411 cargo insurance certificate', 'Insured amount attached.'),
+    [], [], allowed).send, 'list')
+  // A VIP is named on it, and comes whatever the money list says.
+  const vip = decide(agent, [{ entry: 'sam@agencyexample.com', name: 'Sam Agent', note: '' }], [], {})
+  assert.deepEqual([vip.label, vip.send], ['🛡 Insurance · 👑 Sam Agent', 'chat'])
 })

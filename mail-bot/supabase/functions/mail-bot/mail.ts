@@ -507,8 +507,11 @@ export function personFor(people: Person[], email: string): Person | null {
 }
 
 export interface Verdict {
-  /** The template, or "words" for the inbox's own words, or "none". */
-  kind: 'urgent' | 'insurance' | 'money' | 'person' | 'words' | 'none'
+  /**
+   * The template, or "words" for the inbox's own words, or "none". coverage: insurance words without money or
+   * urgent words (an underwriting question, a COI request), which come from companies you allowed.
+   */
+  kind: 'urgent' | 'insurance' | 'money' | 'coverage' | 'person' | 'words' | 'none'
   /** The card's top line; '' for none. */
   label: string
   /** The words in the email that chose the template, for ▾ More. */
@@ -518,8 +521,8 @@ export interface Verdict {
 /**
  * Sorts an email into a template, first match wins: 🔴 insurance that is past
  * due or being cancelled (money words or not), 💰 insurance + money, 🧾 money,
- * ⭐ one of your people. Otherwise the inbox's own `rules` decide, then none.
- * Your people are named on any template's card.
+ * 🛡 insurance without money words, 👑 one of your VIPs. Otherwise the inbox's
+ * own `rules` decide, then none. A VIP is named on any template's card.
  */
 export function classify(email: Email, people: Person[], rules: string[]): Verdict {
   const text = searchText(email).replace(FOOTER_PHRASES, ' ')
@@ -527,7 +530,7 @@ export function classify(email: Email, people: Person[], rules: string[]): Verdi
   const money = firstWord(text, MONEY_WORDS)
   const urgent = insurance ? firstWord(text, URGENT_WORDS) : ''
   const person = personFor(people, email.from.email)
-  const star = person ? '⭐ ' + (person.name || email.from.label) : ''
+  const star = person ? '👑 ' + (person.name || email.from.label) : ''
   let v: Verdict
   if (urgent) {
     v = { kind: 'urgent', label: '🔴 Insurance' + (money ? ' payment' : '') + ' · URGENT',
@@ -536,6 +539,9 @@ export function classify(email: Email, people: Person[], rules: string[]): Verdi
     v = { kind: 'insurance', label: '💰 Insurance payment', tags: [money === insurance ? money : money + ' + ' + insurance] }
   } else if (money) {
     v = { kind: 'money', label: '🧾 Invoice / payment', tags: [money] }
+  } else if (insurance) {
+    // An underwriting question, an inspection, a COI request: no money words, still something to answer.
+    v = { kind: 'coverage', label: '🛡 Insurance', tags: [insurance] }
   } else if (person) {
     return { kind: 'person', label: star + (person.note ? ' · ' + person.note : ''), tags: [] }
   } else {
@@ -695,15 +701,17 @@ export interface Decision extends Verdict {
 }
 
 /**
- * Where an email goes. 🔴 urgent insurance and ⭐ your people always come.
+ * Where an email goes. 🔴 urgent insurance and 👑 your VIPs always come.
  * Load emails never do, even when they say "payment". 💰 and 🧾 money emails
  * come only from senders on the money list (`senders`: entry → allowed,
  * asked or denied); a sender with no entry is asked about once, after that
  * their money emails wait for the answer in the daily list. A new sender's
  * money email of a type you marked ✕ Not money goes to the daily list without
- * asking; allowed senders and the inbox's own words beat the type. The
- * inbox's own words come too, unless it's a load email. Everything else: the
- * daily list.
+ * asking; allowed senders and the inbox's own words beat the type. 🛡 An
+ * insurance email without money words comes from a company you allowed (your
+ * agent asking about the fleet); from anyone else it waits in the daily list,
+ * since "insurance" alone is in every quote offer. The inbox's own words come
+ * too, unless it's a load email. Everything else: the daily list.
  */
 export function decide(email: Email, people: Person[], rules: string[], senders: Record<string, string>): Decision {
   const v = classify(email, people, rules)
@@ -711,6 +719,11 @@ export function decide(email: Email, people: Person[], rules: string[], senders:
   const base = { ...v, sender, load: loadMark(email.subject), asking: false, learned: '' }
   if (v.kind === 'urgent' || personFor(people, email.from.email)) return { ...base, send: 'chat' }
   if (v.kind === 'none' || base.load) return { ...base, send: 'list' }
+  if (v.kind === 'coverage') {
+    if (senderStatus(senders, email.from.email) === 'allowed') return { ...base, send: 'chat' }
+    const own = rules.length ? matchRules(email, rules).tags : []
+    return own.length ? { ...base, kind: 'words', label: '🏷 ' + own.join(', '), tags: own, send: 'chat' } : { ...base, send: 'list' }
+  }
   if (v.kind === 'money' || v.kind === 'insurance') {
     const status = senderStatus(senders, email.from.email)
     if (status === 'allowed') return { ...base, send: 'chat' }

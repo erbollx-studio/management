@@ -15,7 +15,8 @@ Every email is sorted into a template, first match wins:
 | 🔴 **Insurance · URGENT** | an insurance word and an urgent word (past due, final notice, cancellation, non-payment, lapse…) |
 | 💰 **Insurance payment** | a money word and an insurance word |
 | 🧾 **Invoice / payment** | a money word |
-| ⭐ **Your people** | the sender is on `/people`, whatever the words |
+| 🛡 **Insurance** | an insurance word without money words (an underwriting question, an inspection, a COI request), from a company you ✓ allowed on the money list; from anyone else it waits in the daily list, since "insurance" is in every quote offer. Added 17 Dec, after an agent's question about fleet size went to the daily list. |
+| 👑 **VIP** | the sender is on `/people`, whatever the words. (Called ⭐ "your people" until 17 Dec; renamed so it isn't mixed up with a Gmail ☆ star.) |
 
 The word lists are `MONEY_WORDS`, `INSURANCE_WORDS` and `URGENT_WORDS` in
 `mail.ts`; `/templates` shows them in Telegram.
@@ -29,7 +30,7 @@ email sent nearly every one of them to the chat.
 
 ## What comes to the chat
 
-1. 📌 **Tagged** emails, 🔴 **urgent insurance** and ⭐ **your people**: always.
+1. 📌 **Tagged** emails, 🔴 **urgent insurance** and 👑 **VIPs**: always.
    **New replies in a conversation you starred (☆ in Gmail) or tagged** too,
    marked `⭐ Starred · reply` or `📌 erbol · reply`, even about a load and
    whatever the templates say (🔕 still stops it). They get the "⏳ No reply
@@ -63,7 +64,7 @@ email sent nearly every one of them to the chat.
      received", "Download your statement", "Remittance advice from eCapital"
      or "Final notice: policy #A-4411 past due" are never learned: real money
      from anyone looks like that. Single words like "invoice" are never learned.
-   - A learned type never stops 🔴 urgent insurance, ⭐ your people, 📌 tagged
+   - A learned type never stops 🔴 urgent insurance, 👑 VIPs, 📌 tagged
      or ⭐ starred conversations, senders you allowed, an email with the
      inbox's own `/filter` words, or an inbox set to all emails. It only moves
      money emails to the daily list; it never deletes or hides one.
@@ -166,7 +167,7 @@ that come to the chat are read for dates (`findDeadline` in `mail.ts`).
 ✕ Wrong date and ✓ Done stop the dates for the whole conversation (a row
 with note `off` in `mailbot_reminders`).
 
-**⏳ Nobody answered.** For a ⭐ or 📌 email, the bot checks back after 4
+**⏳ Nobody answered.** For a 👑 VIP or 📌 email, the bot checks back after 4
 working hours (8:00–20:00 Bishkek, every day). If nobody in that inbox sent a
 reply in the Gmail conversation, and the email is still in the inbox, the card
 comes back once, marked `⏳ No reply yet`, with its usual buttons. A reply from
@@ -242,8 +243,8 @@ On top of the templates, an inbox can let through emails with its own words.
 | `/disconnect name@company.com` | Remove an inbox |
 | `/unread` | Newest 10 unread emails; tap a number to open one |
 | `/templates` | The templates and their words |
-| `/people` | Your ⭐ people; tap one to remove |
-| `/people name@company.com Anna Lee, insurance agent` | Add a person (or `company.com` for everyone there) |
+| `/people` | Your 👑 VIPs; tap one to remove |
+| `/people name@company.com Anna Lee, insurance agent` | Add a VIP (or `company.com` for everyone there) |
 | `/senders` | The money list: allowed, asked, not money, and the types ✕ Not money learned; tap one to forget it |
 | `/filter` | Per inbox: templates only, extra words, or all emails |
 | `/filter name@company.com erbol, load 4411` | The same in one command; `all` or `templates` switch the mode |
